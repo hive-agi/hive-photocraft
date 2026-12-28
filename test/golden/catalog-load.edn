@@ -1,4 +1,4 @@
 {:commands
- {:command-count 389,
-  :method-count 30,
+ {:command-count 1041,
+  :method-count 32,
   :first-command "actions.allowToolRecording"}}

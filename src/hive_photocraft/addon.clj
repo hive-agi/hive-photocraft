@@ -9,43 +9,87 @@
             [hive-help.core :as help]
             [malli.core :as m]
             [hive-photocraft.schema :as s]
-            [hive-photocraft.transport.socket :as socket]))
+            [hive-photocraft.transport.socket :as socket]
+            [clojure.string :as str]
+            [hive-photocraft.transport.headless :as headless]))
 
 (defn catalog
   "List the source-extracted engine commands and control methods."
   [_]
   {:ok (inventory/load-catalog)})
 
+(def ^:private version-mismatch-hint
+  "Catalogue version %s differs from the PhotoCraft program %s: regenerate the catalogue (dev/extract_catalog.clj at that tag) so commands match the running program.")
+
 (defn doctor
-  "Report this wave's available and missing transport with a concrete fix."
+  "Report the transport, program version, catalogue version and a clear hint when they differ."
   [config]
-  {:ok {:catalog-present? (boolean (inventory/load-catalog))
-        :transport-present? (boolean (:transport config))
-        :version "0.1.0"
-        :hint (if (:transport config)
-                "Injected control transport is available."
-                "No control transport is configured. Supply :transport implementing ControlTransport or :control-port with a :token-ref secret reference.")}})
+  (let [catalog (inventory/load-catalog)
+        catalog-version (:reference-version catalog)
+        catalog-revision (:reference-revision catalog)
+        info (when (and (:transport config) (satisfies? transport/TransportInfo (:transport config)))
+               (transport/describe (:transport config)))
+        program-version (:program-version info)
+        mismatch? (boolean (and program-version (or (nil? catalog-version) (not= program-version catalog-version))))
+        token (:token info)
+        kind (cond (nil? (:transport config)) :absent (:kind info) (:kind info) :else :injected)
+        base-hint (cond
+                    (= kind :headless) (str "Headless: calls run `" (:cli info) " mcp --headless`, no window, no port, no token.")
+                    (= kind :absent) "No control transport is configured. Set :control-port with a :token-ref secret reference for a running PhotoCraft window, or install photocraft-cli 0.24.6 on PATH and set :cli / PHOTOCRAFT_CLI for the headless transport (no window)."
+                    :else "Injected control transport is available.")
+        version-hint (when mismatch?
+                       (format version-mismatch-hint (or catalog-version "unknown") program-version))]
+    {:ok (cond-> {:catalog-present? (boolean catalog)
+                  :transport-present? (boolean (:transport config))
+                  :transport kind
+                  :version "0.2.0"
+                  :program-version program-version
+                  :catalogue-version catalog-version
+                  :catalogue-revision catalog-revision
+                  :version-mismatch? mismatch?
+                  :hint (if version-hint (str version-hint " " base-hint) base-hint)}
+           (= kind :headless) (assoc :cli (:cli info))
+           token (assoc :token (cond-> (select-keys token [:status])
+                                 (:hint token) (assoc :hint (:hint token)))
+                        :hint (case (:status token)
+                                :configured (if version-hint (str version-hint " " base-hint) base-hint)
+                                :none (str "token wanted, none configured for the window transport: set :token-ref {:scheme :env :name \"PHOTOCRAFT_CONTROL_TOKEN\"} or {:scheme :file :path \"...\"}; or use the headless transport. " base-hint)
+                                (:token-missing :token-refused) (str (:hint token) " " base-hint)
+                                base-hint)))}))
+
+(defn- send!
+  "Send one request through the transport, converting a thrown transport error (for example a
+   headless CLI that cannot start) into a refusal value at the boundary."
+  [transport request]
+  (try
+    (transport/send-request transport request)
+    (catch Exception e
+      (let [data (ex-data e)]
+        (if (:kind data)
+          {:error {:kind (:kind data) :hint (or (:hint data) (ex-message e))}}
+          {:error {:kind :photocraft/transport-failed :hint (str "PhotoCraft transport failed: " (ex-message e))}})))))
 
 (defn call
-  "Validate one engine command then send it through the injected port exactly once."
+  "Validate one engine command then send it through the installed transport exactly once."
   [config {:strs [id engine_command params]}]
   (let [prepared (core/execute (inventory/load-catalog) id engine_command params)]
     (cond
       (:error prepared) prepared
       (not (:transport config))
       (core/refuse :photocraft/unavailable
-                   "Supply :transport implementing ControlTransport or :control-port with a :token-ref secret reference.")
-      :else (transport/send-request (:transport config) (:ok prepared)))))
+                   "Supply :transport implementing ControlTransport, or :control-port with a :token-ref secret reference, or the headless photocraft-cli.")
+      :else (send! (:transport config) (:ok prepared)))))
 
 (defn control
-  "Validate a catalogued control method, then send one request via the installed port."
+  "Validate a catalogued control method, then send one request via the installed transport."
   [config {:strs [id method params]}]
   (let [prepared (core/request (inventory/load-catalog) (or id 0) method (or params {}))]
     (cond
       (:error prepared) prepared
       (not (:transport config))
       (core/refuse :photocraft/unavailable "Supply an authenticated control transport.")
-      :else (transport/send-request (:transport config) (:ok prepared)))))
+      :else (send! (:transport config) (:ok prepared)))))
+
 
 (defn dispatch
   "Dispatch the sole photocraft tool's closed command vocabulary."
@@ -67,7 +111,7 @@
   "One consolidated host tool; descriptions are not a live transport promise."
   [config]
   [{:name "photocraft"
-    :description "Catalog PhotoCraft commands, diagnose transport, or call an engine or control method."
+    :description "Catalog PhotoCraft commands, diagnose transport, or call an engine or control method. Without a configured window (:control-port) calls run `photocraft-cli mcp --headless` (no window, no port, no token)."
     :inputSchema {:type "object"
                   :properties {"command" {:type "string" :enum ["catalog" "doctor" "call" "control"]}
                                "id" {:type ["integer" "string"]}
@@ -83,24 +127,46 @@
   (addon-type [_] :native)
   (capabilities [_] #{:tools :health-reporting})
   (initialize! [_ _] {:success? true :errors [] :metadata {:tools ["photocraft"]}})
-  (shutdown! [_] nil)
+  (shutdown! [_]
+    (when-let [t (:transport config)]
+      (when (satisfies? transport/TransportLifecycle t)
+        (transport/close-transport! t)))
+    nil)
   (tools [_] (tool-defs config))
   (schema-extensions [_] [])
-  (health [_] {:status (if (:transport config) :ok :degraded)
-               :details (:ok (doctor config))})
+  (health [_]
+    (let [t (:transport config)
+          info (when (and t (satisfies? transport/TransportInfo t)) (transport/describe t))
+          ok? (cond (nil? t) false
+                    info (not (false? (:available? info)))
+                    :else true)]
+      {:status (if ok? :ok :degraded)
+       :details (:ok (doctor config))}))
   (excluded-tools [_] #{})
   (hooks [_] {}))
 
 (defn addon-ctor
-  "Pure constructor, resolved by the hive-addon manifest."
+  "Pure constructor, resolved by the hive-addon manifest. Precedence: an injected :transport
+   (even :transport nil, meaning explicitly no transport); else a window socket transport when
+   :control-port is configured (with :token-ref; the socket refuses to install without one);
+   else the windowless headless transport driving `photocraft-cli mcp --headless`, which needs
+   no window, port or token."
   [config]
   (->PhotoCraftAddon
-   (if (and (:control-port config) (not (:transport config)))
+   (cond
+     (contains? config :transport) config
+     (:control-port config)
      (assoc config :transport (socket/socket-transport
                                {:port (:control-port config)
                                 :host (or (:control-host config) "127.0.0.1")
                                 :token-ref (:token-ref config)}))
-     config)))
+     :else
+     (let [cli (or (:cli config) (some-> (System/getenv "PHOTOCRAFT_CLI") str/trim not-empty))]
+       (assoc config :transport (headless/headless-transport
+                                 (cond-> {}
+                                   cli (assoc :cli cli)
+                                   (:read-roots config) (assoc :read-roots (vec (:read-roots config)))
+                                   (:write-roots config) (assoc :write-roots (vec (:write-roots config))))))))))
 
 (m/=> catalog [:=> [:cat s/Config] s/Envelope])
 (m/=> doctor [:=> [:cat s/Config] s/Envelope])

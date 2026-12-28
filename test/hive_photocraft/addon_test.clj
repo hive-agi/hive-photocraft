@@ -36,7 +36,7 @@
 
 (defn failure-handler [input]
   (let [instance (pc/addon-ctor (if (= "fault" (get input "transport"))
-                                  {:transport (stub/fault :port/fault)} {}))
+                                  {:transport (stub/fault :port/fault)} {:transport nil}))
         handler (:handler (first (addon/tools instance)))]
     (handler (dissoc input "transport"))))
 

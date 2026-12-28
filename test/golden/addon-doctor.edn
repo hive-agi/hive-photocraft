@@ -2,12 +2,22 @@
  {:ok
   {:catalog-present? true,
    :transport-present? true,
-   :version "0.1.0",
+   :transport :injected,
+   :version "0.2.0",
+   :program-version nil,
+   :catalogue-version "0.24.6",
+   :catalogue-revision "3d66f4ef4448acd3ff969884df052d4b8cacf2f7",
+   :version-mismatch? false,
    :hint "Injected control transport is available."}},
  :none
  {:ok
   {:catalog-present? true,
    :transport-present? false,
-   :version "0.1.0",
+   :transport :absent,
+   :version "0.2.0",
+   :program-version nil,
+   :catalogue-version "0.24.6",
+   :catalogue-revision "3d66f4ef4448acd3ff969884df052d4b8cacf2f7",
+   :version-mismatch? false,
    :hint
-   "No control transport is configured. Supply :transport implementing ControlTransport or :control-port with a :token-ref secret reference."}}}
+   "No control transport is configured. Set :control-port with a :token-ref secret reference for a running PhotoCraft window, or install photocraft-cli 0.24.6 on PATH and set :cli / PHOTOCRAFT_CLI for the headless transport (no window)."}}}
