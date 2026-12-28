@@ -16,11 +16,13 @@
    :request-limit 1048576 :reply-limit 8388608})
 
 (defn token-ref?
-  "Whether a configuration has a supported secret reference (not a token value)."
+  "Whether a configuration has a supported secret reference: not a token value, and not a token
+   value pasted as the :path, which messages would then print."
   [ref]
   (and (map? ref)
        (case (:scheme ref)
-         :file (and (string? (:path ref)) (not (str/blank? (:path ref))))
+         :file (and (string? (:path ref)) (not (str/blank? (:path ref)))
+                    (not (core/token-valid? (last (str/split (str/trim (:path ref)) #"/")))))
          :env (= "PHOTOCRAFT_CONTROL_TOKEN" (:name ref))
          false)))
 

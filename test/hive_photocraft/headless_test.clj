@@ -24,12 +24,14 @@
     (is (= "command_run" (get (headless/headless-tool-call {"method" "ui.menu.invoke" "params" {"id" "x"}}) "name")))))
 
 (deftest mcp-result-shapes
-  (is (= {:ok {"document" 0}} (headless/mcp-result {:result {:content [{:text "{\"document\":0}"}]}})))
-  (is (= {:ok "plain text"} (headless/mcp-result {:result {:content [{:text "plain text"}]}})))
-  (is (= :photocraft/upstream-error
-         (get-in (headless/mcp-result {:result {:isError true :content [{:text "bad command"}]}}) [:error :kind])))
-  (is (= :photocraft/upstream-error
-         (get-in (headless/mcp-result {:error {:code -32602 :message "nope"}}) [:error :kind]))))
+  (is (= {:ok {"document" 0}} (headless/mcp-result {"result" {"content" [{"text" "{\"document\":0}"}]}})))
+  (is (= {:ok "plain text"} (headless/mcp-result {"result" {"content" [{"text" "plain text"}]}})))
+  (is (= {:ok "flattened preview"}
+         (headless/mcp-result {"result" {"content" [{"type" "image" "data" "QUJD"} {"type" "text" "text" "flattened preview"}]}})))
+  (is (= {:error {:kind :photocraft/upstream-error :hint "bad command"}}
+         (headless/mcp-result {"result" {"isError" true "content" [{"text" "bad command"}]}})))
+  (is (= {:error {:kind :photocraft/upstream-error :hint "photocraft-cli mcp: nope"}}
+         (headless/mcp-result {"error" {"code" -32602 "message" "nope"}}))))
 
 (deftest doctor-names-versions-and-mismatch
   (let [matching (reify port/TransportInfo
@@ -63,6 +65,13 @@
     (is (not (re-find #"token" (pr-str summary))) "describe has no token field unless configured/checked")
     (is (not= :configured (get-in (port/describe file) [:token :status])) "a missing file is not configured")
     (is (not (str/includes? (pr-str (port/describe file)) fake-token)))))
+
+(deftest a-token-pasted-as-a-path-is-refused-and-not-printed
+  (doseq [path [fake-token (str "/tmp/" fake-token) (str fake-token "\n")]
+          :let [e (try (socket/socket-transport {:port 7878 :token-ref {:scheme :file :path path}})
+                       (catch clojure.lang.ExceptionInfo e e))]]
+    (is (= :photocraft/unauthorized (:kind (ex-data e))))
+    (is (not (str/includes? (pr-str e) fake-token)))))
 
 (deftest transport-precedence
   (let [injected (stub/stub {:ok {"id" 1 "ok" true}})
