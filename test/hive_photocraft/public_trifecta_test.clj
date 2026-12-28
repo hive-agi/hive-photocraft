@@ -18,7 +18,7 @@
 (defn handler [config input]
   (let [calls (atom [])
         port (stub/recording (stub/stub response) calls)
-        instance (pc/addon-ctor (if (:transport config) {:transport port} {}))
+        instance (pc/addon-ctor (if (:transport config) {:transport port} {:transport nil}))
         result ((:handler (first (addon/tools instance))) input)]
     {:result result :calls @calls}))
 

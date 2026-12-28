@@ -47,16 +47,24 @@ The pictured PhotoCraft run used an authenticated control channel with a token f
 | JSON-lines codec (`hive-photocraft.json`) | yes | yes | yes | yes |
 | `photocraft` IAddon tool; catalog/doctor/call/control | yes | no | no | no |
 | Injected `ControlTransport` port; test stub and recorder | yes | no | no | no |
-| Live control TCP / Rust engine cdylib | TCP yes / cdylib separate | planned | planned | no |
+| Headless `photocraft-cli mcp --headless` stdio transport / window socket TCP / Rust engine cdylib | stdio yes / TCP yes / cdylib separate | planned | planned | no |
 
-`photocraft` takes `command`: `catalog`, `doctor`, `call`, or `control`. `control` takes a catalogued `method`, optional `id` and `params`. `call` takes `id` (integer or string), `engine_command` (catalog id), and `params` (object). Without a configured transport it returns `:photocraft/unavailable` with the fix. The JVM addon can construct a loopback socket transport from `:control-port` and `:token-ref`. The adapter is not a PhotoCraft CLI process: future cljw uses the program's own control TCP protocol; the cljrs Rust cdylib is documented separately in [native C ABI](docs/native-cabi.md). Every connection must send `auth` before requests. The JVM boundary renders unknown tool commands with hive-help; portable code answers errors as values.
+`photocraft` takes `command`: `catalog`, `doctor`, `call`, or `control`. `control` takes a catalogued `method`, optional `id` and `params`. `call` takes `id` (integer or string), `engine_command` (catalog id), and `params` (object). Without any transport it returns `:photocraft/unavailable` with the fix. The JVM addon resolves, in order, an injected `:transport`; a loopback socket transport from `:control-port` and `:token-ref`; or the windowless headless transport driving `photocraft-cli mcp --headless` (MCP JSON-RPC 2.0 over the child's stdio; see below). The cljrs Rust cdylib is documented separately in [native C ABI](docs/native-cabi.md). Every socket connection must send `auth` before requests. The JVM boundary renders unknown tool commands with hive-help; portable code answers errors as values.
+
+### The session without a window
+
+- **Program**: `:cli`, else `PHOTOCRAFT_CLI`, else the first `photocraft-cli` on `PATH` that is 0.24.6 or newer. An older one on `PATH` is passed over (doctor names it); an older one that you configured is refused with its version.
+- **Time limit**: `:timeout-ms` for one request (default 120000). A program that does not answer in time is ended, and the next call starts a new session. So does a program that crashed. Unsaved documents of the ended session are lost, and doctor says so; no command is sent a second time.
+- **Files**: `:read-roots` and `:write-roots` (lists of folders) confine what it may read and write.
+- **Control methods**: `engine.execute`, `engine.commands`, `ui.inspect`, `ui.screenshot`, `app.open`, `app.save`, `jobs.list` and `jobs.cancel` work. The other 24 act on the open window and are refused with `:photocraft/needs-window`.
+- **Answers**: both transports answer `{:ok {"id" id "ok" true "result" result}}`. `ui.screenshot` with a `path` writes the file; the picture itself is not in the answer.
 
 ## Repository map
 
-- `resources/hive_photocraft/catalog.edn`: generated source-visible commands and control methods.
-- `dev/extract_catalog.clj`: reproducible extractor, run from the repo root in the cider session with `(load-file "dev/extract_catalog.clj")` then `(extract-catalog/-main "/path/to/photocraft")`.
+- `resources/hive_photocraft/catalog.edn`: generated source-visible commands and control methods at PhotoCraft v0.24.6 (1041 commands, 32 control methods, revision 3d66f4e, version 0.24.6).
+- `dev/extract_catalog.clj`: reproducible extractor; run from the repo root: `bb -cp dev -e '(require (quote extract-catalog)) (extract-catalog/-main "/path/to/photocraft" "<sha>")'` (or in a REPL with `(load-file "dev/extract_catalog.clj")` then `(extract-catalog/-main root sha)`).
 - `src/hive_photocraft/{core,json}.cljc`: pure portable value objects, validation, wire encoding.
-- `src/hive_photocraft/{catalog,transport,addon}.clj`: JVM resource, effect port, IAddon boundary.
+- `src/hive_photocraft/{catalog,transport,addon}.clj`, `transport/{socket,headless}.clj`: JVM resource, effect port (+ `TransportInfo`/`TransportLifecycle`), window socket and headless stdio transports, IAddon boundary.
 - `test/hive_photocraft/`: focused test fixtures with injected stub, recorder and fault adapter; no `with-redefs`.
 - `dev/hive_photocraft/portability.cljc`: shared 96-check four-runtime contract.
 - `dev/verify_portability.sh`: cljw/cljrs/cljs gate; JVM leg optional and normally run in the existing cider session.
@@ -67,6 +75,6 @@ The pictured PhotoCraft run used an authenticated control channel with a token f
 
 ## Measured and not verified
 
-At reference commit 01b7995 (storytold/photocraft, 2026-11-17), source extraction finds 389 distinct literal/adjustment command IDs and 30 control methods (at 47f9306 it found 271 and 28). The upstream registry includes dynamic definitions that source extraction cannot certify as complete; 124 entries retain a source-file pointer but no extracted params doc. That source-extraction measurement did not test the desktop app or full registry. The later live art session shown above used the authenticated desktop control channel; the separate [native C ABI](docs/native-cabi.md) documents its own build and tests. See [reference surface](docs/reference-surface.md). The portable 96-check contract is run independently on each runtime; it does not claim live PhotoCraft parity.
+At tag v0.24.6 (storytold/photocraft, commit 3d66f4e, 2026-12-11), `dev/extract_catalog.clj` finds 1041 distinct command IDs and 32 control methods; the running `photocraft-cli 0.24.6 commands --json` lists 1040 of them (test.panic is not exposed live) and `photocraft-cli --version` reports 0.24.6 (3d66f4ef4). At reference commit 01b7995 (2026-11-17) the previous catalogue had 389 commands and 30 methods (at 47f9306 it found 271 and 28). The upstream registry includes dynamic definitions that source extraction cannot certify as complete; the remaining entries without an extracted params doc retain `See upstream CommandSpec`. That source-extraction measurement did not test the desktop app or full registry. The later live art session shown above used the authenticated desktop control channel; the separate [native C ABI](docs/native-cabi.md) documents its own build and tests. See [reference surface](docs/reference-surface.md). The portable 96-check contract is run independently on each runtime; it does not claim live PhotoCraft parity.
 
 MIT, 2026 hive-agi. PhotoCraft upstream is MIT OR Apache-2.0 (its own license remains its own).
