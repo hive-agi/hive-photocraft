@@ -2,7 +2,7 @@
  {:error
   {:kind :photocraft/unavailable,
    :hint
-   "Supply :transport implementing ControlTransport or :control-port with a :token-ref secret reference."}},
+   "Supply :transport implementing ControlTransport, or :control-port with a :token-ref secret reference, or the headless photocraft-cli."}},
  :fault
  {:error
   {:kind :port/fault,

@@ -16,11 +16,13 @@
    :request-limit 1048576 :reply-limit 8388608})
 
 (defn token-ref?
-  "Whether a configuration has a supported secret reference (not a token value)."
+  "Whether a configuration has a supported secret reference: not a token value, and not a token
+   value pasted as the :path, which messages would then print."
   [ref]
   (and (map? ref)
        (case (:scheme ref)
-         :file (and (string? (:path ref)) (not (str/blank? (:path ref))))
+         :file (and (string? (:path ref)) (not (str/blank? (:path ref)))
+                    (not (core/token-valid? (last (str/split (str/trim (:path ref)) #"/")))))
          :env (= "PHOTOCRAFT_CONTROL_TOKEN" (:name ref))
          false)))
 
@@ -103,6 +105,24 @@
                :hint "Control channel unavailable or invalid frame; inspect app state before retrying an edit."}
        :retryable? true})))
 
+(defn- token-status
+  "Resolve whether a control token is configured and readable; never returns or leaks its value."
+  [ref]
+  (cond
+    (not (token-ref? ref))
+    {:status :none
+     :hint "token wanted, none configured: supply :token-ref {:scheme :env :name \"PHOTOCRAFT_CONTROL_TOKEN\"} or {:scheme :file :path \"<owner-only token file>\"}."}
+    :else
+    (let [source (case (:scheme ref) :file (str "file " (:path ref)) :env (str "environment variable " (:name ref)))]
+      (try
+        (if (token-at-boundary ref)
+          {:status :configured :source source}
+          {:status :token-missing :source source
+           :hint (str "the control token from " source " is absent or not 64 hex characters.")})
+        (catch Exception _
+          {:status :token-refused :source source
+           :hint (str "the control token file " (:path ref) " could not be read.")})))))
+
 (defrecord SocketTransport [config]
   port/ControlTransport
   (send-request [_ request]
@@ -115,7 +135,16 @@
               (dissoc (if (:retryable? first-result)
                         (attempt config request)
                         first-result)
-                      :retryable?)))))
+                      :retryable?))))
+  port/TransportInfo
+  (describe [_]
+    (let [token (token-status (:token-ref config))]
+      {:kind :socket
+       :available? (= :configured (:status token))
+       :port (:port config)
+       :token token}))
+  port/TransportLifecycle
+  (close-transport! [_] nil))
 
 (defn socket-transport
   "Construct a loopback adapter from a port and a required file or environment secret reference."

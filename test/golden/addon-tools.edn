@@ -1,7 +1,7 @@
 {:default
  [{:name "photocraft",
    :description
-   "Catalog PhotoCraft commands, diagnose transport, or call an engine or control method.",
+   "Catalog PhotoCraft commands, diagnose transport, or call an engine or control method. Without a configured window (:control-port) calls run `photocraft-cli mcp --headless` (no window, no port, no token).",
    :inputSchema
    {:type "object",
     :properties
