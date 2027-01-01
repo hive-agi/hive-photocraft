@@ -1,5 +1,14 @@
 # hive-photocraft
 
+<!-- hive-badges -->
+
+[![Clojars Project](https://img.shields.io/clojars/v/io.github.hive-agi/hive-photocraft.svg)](https://clojars.org/io.github.hive-agi/hive-photocraft)
+[![cljdoc](https://cljdoc.org/badge/io.github.hive-agi/hive-photocraft)](https://cljdoc.org/d/io.github.hive-agi/hive-photocraft/CURRENT)
+[![release](https://github.com/hive-agi/hive-photocraft/actions/workflows/release.yml/badge.svg)](https://github.com/hive-agi/hive-photocraft/actions/workflows/release.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
+
+<!-- /hive-badges -->
+
 An agent can edit a running PhotoCraft document through hive's authenticated `photocraft` control tool.
 
 ![Hive Geometry, the finished PhotoCraft artwork](docs/showcase/hive-geometry.png)
